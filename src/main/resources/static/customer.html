@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Khách Hàng - Chat Hỗ Trợ</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+</head>
+<body class="customer-page">
+<div class="chat-card">
+    <div class="chat-header">
+        <div class="chat-header-info">
+            <h2 id="headerTitle">Hỗ Trợ Khách Hàng</h2>
+            <p id="headerSubtitle">Kết nối nhanh với đội ngũ tư vấn</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+            <span id="connStatus" class="status-pill"><span class="status-dot"></span>Chưa kết nối</span>
+            <button id="endChatBtn" class="btn btn-danger hidden" style="padding:6px 10px; font-size:12px;">Kết thúc</button>
+        </div>
+    </div>
+
+    <!-- Setup Form -->
+    <form id="startForm" class="setup-form">
+        <div class="form-group">
+            <label for="customerName">Họ và tên của bạn</label>
+            <input id="customerName" class="input" type="text" placeholder="Ví dụ: Nguyễn Văn A" required>
+        </div>
+        <div class="form-group">
+            <label for="category">Chủ đề cần hỗ trợ</label>
+            <select id="category" class="select">
+                <option value="Tư vấn sản phẩm">Tư vấn sản phẩm</option>
+                <option value="Hỗ trợ kỹ thuật">Hỗ trợ kỹ thuật</option>
+                <option value="Thanh toán & Đơn hàng">Thanh toán &amp; Đơn hàng</option>
+                <option value="Khiếu nại / Đổi trả">Khiếu nại / Đổi trả</option>
+            </select>
+        </div>
+        <button type="submit" class="btn btn-primary" id="startBtn">Bắt đầu trò chuyện</button>
+        <a href="/" class="btn btn-ghost" style="text-decoration:none;">← Quay về trang chủ</a>
+    </form>
+
+    <!-- Chat Area -->
+    <div id="chatArea" class="hidden" style="display:flex; flex-direction:column; flex:1; overflow:hidden;">
+        <div id="messagesArea" class="messages-area"></div>
+        <div id="typingBar" class="typing-bar"></div>
+        <form id="messageForm" class="chat-input-bar">
+            <input id="messageInput" class="input" type="text" placeholder="Nhập tin nhắn của bạn..." autocomplete="off">
+            <button type="submit" class="btn btn-primary" id="sendBtn">Gửi</button>
+        </form>
+    </div>
+</div>
+
+<script>
+    let stompClient = null;
+    let currentRoom = null;
+    let customerName = '';
+    let typingTimeout = null;
+    let isClosed = false;
+
+    const startForm = document.getElementById('startForm');
+    const chatArea = document.getElementById('chatArea');
+    const messagesArea = document.getElementById('messagesArea');
+    const typingBar = document.getElementById('typingBar');
+    const messageForm = document.getElementById('messageForm');
+    const messageInput = document.getElementById('messageInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const endChatBtn = document.getElementById('endChatBtn');
+    const connStatus = document.getElementById('connStatus');
+    const headerTitle = document.getElementById('headerTitle');
+    const headerSubtitle = document.getElementById('headerSubtitle');
+
+    startForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        customerName = document.getElementById('customerName').value.trim();
+        const category = document.getElementById('category').value;
+        if (!customerName) return;
+
+        document.getElementById('startBtn').disabled = true;
+        try {
+            const res = await fetch('/api/rooms', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ customerName, category })
+            });
+            currentRoom = await res.json();
+
+            startForm.classList.add('hidden');
+            chatArea.classList.remove('hidden');
+            endChatBtn.classList.remove('hidden');
+            headerTitle.textContent = `Phòng ${currentRoom.roomId}`;
+            headerSubtitle.textContent = `${currentRoom.customerName} • ${currentRoom.category}`;
+
+            await loadHistory(currentRoom.roomId);
+            connectWebSocket(currentRoom.roomId);
+        } catch (err) {
+            alert('Không thể tạo phiên hỗ trợ. Vui lòng thử lại!');
+            document.getElementById('startBtn').disabled = false;
+        }
+    });
+
+    async function loadHistory(roomId) {
+        const res = await fetch(`/api/rooms/${roomId}/messages`);
+        if (res.ok) {
+            const list = await res.json();
+            messagesArea.innerHTML = '';
+            list.forEach(renderMessage);
+        }
+    }
+
+    function connectWebSocket(roomId) {
+        const socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+
+        stompClient.connect({}, () => {
+            setStatus('connected', 'Đã kết nối');
+            stompClient.subscribe(`/topic/room.${roomId}`, (frame) => {
+                const msg = JSON.parse(frame.body);
+                handleIncoming(msg);
+            });
+        }, () => {
+            setStatus('closed', 'Mất kết nối');
+        });
+    }
+
+    function handleIncoming(msg) {
+        if (msg.type === 'TYPING') {
+            if (msg.senderRole === 'AGENT') {
+                typingBar.textContent = `${msg.sender} đang nhập...`;
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => { typingBar.textContent = ''; }, 1800);
+            }
+            return;
+        }
+        typingBar.textContent = '';
+        renderMessage(msg);
+
+        if (msg.type === 'CLOSE') {
+            isClosed = true;
+            setStatus('closed', 'Đã kết thúc');
+            messageInput.disabled = true;
+            sendBtn.disabled = true;
+            endChatBtn.classList.add('hidden');
+        }
+    }
+
+    function renderMessage(msg) {
+        const row = document.createElement('div');
+        if (msg.senderRole === 'SYSTEM') {
+            row.className = 'msg-row system';
+            row.innerHTML = `<div class="msg-bubble">${escapeHtml(msg.content)}</div>`;
+        } else {
+            const isOwn = msg.senderRole === 'CUSTOMER';
+            row.className = `msg-row ${isOwn ? 'own' : 'other'}`;
+            row.innerHTML = `
+                <div class="msg-meta">${escapeHtml(msg.sender)} • ${msg.timestamp || ''}</div>
+                <div class="msg-bubble">${escapeHtml(msg.content)}</div>
+            `;
+        }
+        messagesArea.appendChild(row);
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+    }
+
+    messageForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (isClosed || !stompClient || !currentRoom) return;
+        const content = messageInput.value.trim();
+        if (!content) return;
+
+        stompClient.send(`/app/chat.sendMessage/${currentRoom.roomId}`, {}, JSON.stringify({
+            sender: customerName,
+            senderRole: 'CUSTOMER',
+            content: content
+        }));
+        messageInput.value = '';
+        messageInput.focus();
+    });
+
+    messageInput.addEventListener('input', () => {
+        if (isClosed || !stompClient || !currentRoom) return;
+        stompClient.send(`/app/chat.typing/${currentRoom.roomId}`, {}, JSON.stringify({
+            sender: customerName,
+            senderRole: 'CUSTOMER'
+        }));
+    });
+
+    endChatBtn.addEventListener('click', () => {
+        if (!stompClient || !currentRoom || isClosed) return;
+        stompClient.send(`/app/chat.closeRoom/${currentRoom.roomId}`, {}, JSON.stringify({
+            closedBy: `Khách hàng ${customerName}`
+        }));
+    });
+
+    function setStatus(type, label) {
+        connStatus.className = `status-pill ${type}`;
+        connStatus.innerHTML = `<span class="status-dot"></span>${label}`;
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+    }
+</script>
+</body>
+</html>

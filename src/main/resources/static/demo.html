@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Demo Song Song - Khách Hàng & Nhân Viên</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background: #0f172a;
+        }
+        .demo-bar {
+            height: 46px;
+            background: #0f172a;
+            color: #fff;
+            padding: 0 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 14px;
+        }
+        .demo-bar a {
+            color: #93c5fd;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .split-grid {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 44% 56%;
+            gap: 2px;
+            background: #334155;
+        }
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+            background: #f1f5f9;
+        }
+    </style>
+</head>
+<body>
+<div class="demo-bar">
+    <span>⚡ <strong>Chế độ Demo WebSocket</strong> — Trái: Khách hàng | Phải: Nhân viên hỗ trợ</span>
+    <a href="/">← Trang chủ</a>
+</div>
+<div class="split-grid">
+    <iframe src="/customer.html" title="Khách hàng"></iframe>
+    <iframe src="/agent.html" title="Nhân viên hỗ trợ"></iframe>
+</div>
+</body>
+</html>

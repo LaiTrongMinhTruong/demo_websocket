@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nhân Viên Hỗ Trợ - Dashboard</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+</head>
+<body class="agent-theme">
+
+<!-- Login Modal Overlay -->
+<div id="agentLoginScreen" class="customer-page">
+    <div class="chat-card" style="height:auto; max-width:420px;">
+        <div class="chat-header">
+            <div class="chat-header-info">
+                <h2>Đăng Nhập Nhân Viên Hỗ Trợ</h2>
+                <p>Tiếp nhận và phản hồi khách hàng theo thời gian thực</p>
+            </div>
+        </div>
+        <form id="agentLoginForm" class="setup-form">
+            <div class="form-group">
+                <label for="agentNameInput">Tên nhân viên hỗ trợ</label>
+                <input id="agentNameInput" class="input" type="text" value="CSKH Minh Anh" required>
+            </div>
+            <button type="submit" class="btn btn-agent">Vào bảng điều khiển</button>
+            <a href="/" class="btn btn-ghost" style="text-decoration:none;">← Quay về trang chủ</a>
+        </form>
+    </div>
+</div>
+
+<!-- Dashboard -->
+<div id="agentDashboard" class="agent-shell hidden">
+    <header class="agent-topbar">
+        <div style="display:flex; align-items:center; gap:12px;">
+            <strong style="font-size:16px;">🎧 Trung Tâm Hỗ Trợ Khách Hàng</strong>
+            <span id="agentBadge" class="status-pill connected"><span class="status-dot"></span>Đang trực tuyến</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+            <span id="agentNameDisplay" style="font-size:14px; font-weight:600;"></span>
+            <a href="/" class="btn btn-ghost" style="padding:6px 12px; font-size:12px; text-decoration:none;">Trang chủ</a>
+        </div>
+    </header>
+
+    <main class="agent-main">
+        <!-- Sidebar: Room List -->
+        <aside class="rooms-sidebar">
+            <div class="sidebar-header">
+                <h3>Danh sách phiên hỗ trợ</h3>
+                <span id="roomCount" class="status-pill">0 phòng</span>
+            </div>
+            <div id="roomList" class="room-list">
+                <div class="empty-state" style="font-size:13px;">Chưa có khách hàng nào mở phiên hỗ trợ.</div>
+            </div>
+        </aside>
+
+        <!-- Chat Panel -->
+        <section class="agent-chat-panel">
+            <div id="emptyChatState" class="empty-state">
+                <div style="font-size:36px;">💬</div>
+                <h3>Chọn một phiên hỗ trợ bên trái</h3>
+                <p>Khi khách hàng tạo yêu cầu mới, phòng chat sẽ tự động xuất hiện theo thời gian thực.</p>
+            </div>
+
+            <div id="activeChatView" class="hidden" style="display:flex; flex-direction:column; height:100%;">
+                <div class="chat-header">
+                    <div class="chat-header-info">
+                        <h2 id="activeRoomTitle">Phòng SUP-1001</h2>
+                        <p id="activeRoomMeta">Khách hàng • Danh mục</p>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span id="activeRoomStatus" class="status-pill"></span>
+                        <button id="closeRoomBtn" class="btn btn-danger" style="padding:6px 12px; font-size:12px;">Đóng phiên</button>
+                    </div>
+                </div>
+
+                <div id="agentMessagesArea" class="messages-area"></div>
+                <div id="agentTypingBar" class="typing-bar"></div>
+
+                <div id="quickReplies" class="quick-replies">
+                    <button type="button" class="chip" data-text="Xin chào quý khách! Tôi có thể hỗ trợ gì cho bạn hôm nay?">👋 Chào hỏi</button>
+                    <button type="button" class="chip" data-text="Bạn vui lòng cung cấp thêm mã đơn hàng hoặc thông tin chi tiết để tôi kiểm tra nhé.">🔎 Hỏi thông tin</button>
+                    <button type="button" class="chip" data-text="Tôi đã tiếp nhận và đang kiểm tra giúp bạn, vui lòng chờ trong giây lát.">⏳ Đang kiểm tra</button>
+                    <button type="button" class="chip" data-text="Cảm ơn bạn đã liên hệ! Nếu cần hỗ trợ thêm, đừng ngần ngại nhắn lại nhé.">✅ Cảm ơn</button>
+                </div>
+
+                <form id="agentMessageForm" class="chat-input-bar">
+                    <input id="agentMessageInput" class="input" type="text" placeholder="Nhập phản hồi cho khách hàng..." autocomplete="off">
+                    <button type="submit" class="btn btn-agent" id="agentSendBtn">Gửi</button>
+                </form>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+    let stompClient = null;
+    let agentName = '';
+    let rooms = [];
+    let activeRoomId = null;
+    let activeRoomSubscription = null;
+    let typingTimeout = null;
+
+    const agentLoginScreen = document.getElementById('agentLoginScreen');
+    const agentDashboard = document.getElementById('agentDashboard');
+    const agentLoginForm = document.getElementById('agentLoginForm');
+    const agentNameDisplay = document.getElementById('agentNameDisplay');
+    const roomListEl = document.getElementById('roomList');
+    const roomCountEl = document.getElementById('roomCount');
+    const emptyChatState = document.getElementById('emptyChatState');
+    const activeChatView = document.getElementById('activeChatView');
+    const activeRoomTitle = document.getElementById('activeRoomTitle');
+    const activeRoomMeta = document.getElementById('activeRoomMeta');
+    const activeRoomStatus = document.getElementById('activeRoomStatus');
+    const agentMessagesArea = document.getElementById('agentMessagesArea');
+    const agentTypingBar = document.getElementById('agentTypingBar');
+    const agentMessageForm = document.getElementById('agentMessageForm');
+    const agentMessageInput = document.getElementById('agentMessageInput');
+    const agentSendBtn = document.getElementById('agentSendBtn');
+    const closeRoomBtn = document.getElementById('closeRoomBtn');
+
+    agentLoginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        agentName = document.getElementById('agentNameInput').value.trim();
+        if (!agentName) return;
+
+        agentNameDisplay.textContent = agentName;
+        agentLoginScreen.classList.add('hidden');
+        agentDashboard.classList.remove('hidden');
+
+        await fetchRooms();
+        connectWebSocket();
+    });
+
+    async function fetchRooms() {
+        const res = await fetch('/api/rooms');
+        if (res.ok) {
+            rooms = await res.json();
+            renderRoomList();
+        }
+    }
+
+    function connectWebSocket() {
+        const socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+
+        stompClient.connect({}, () => {
+            stompClient.subscribe('/topic/support.rooms', (frame) => {
+                rooms = JSON.parse(frame.body);
+                renderRoomList();
+                updateActiveRoomHeader();
+            });
+        });
+    }
+
+    function renderRoomList() {
+        roomCountEl.textContent = `${rooms.length} phòng`;
+        if (rooms.length === 0) {
+            roomListEl.innerHTML = '<div class="empty-state" style="font-size:13px;">Chưa có khách hàng nào mở phiên hỗ trợ.</div>';
+            return;
+        }
+
+        roomListEl.innerHTML = '';
+        rooms.forEach(room => {
+            const item = document.createElement('div');
+            item.className = `room-item ${room.roomId === activeRoomId ? 'active' : ''}`;
+            const statusInfo = getStatusInfo(room.status);
+            item.innerHTML = `
+                <div class="room-item-top">
+                    <span class="room-customer">${escapeHtml(room.customerName)}</span>
+                    <span class="room-time">${room.lastMessageTime || ''}</span>
+                </div>
+                <div class="room-sub">
+                    <span class="room-category">${escapeHtml(room.roomId)} • ${escapeHtml(room.category)}</span>
+                    ${room.unreadCount > 0 && room.roomId !== activeRoomId ? `<span class="unread-badge">${room.unreadCount}</span>` : ''}
+                </div>
+                <div class="room-sub">
+                    <span class="room-preview">${escapeHtml(room.lastMessage || '')}</span>
+                    <span class="status-pill ${statusInfo.cls}" style="font-size:10px; padding:2px 7px;">${statusInfo.label}</span>
+                </div>
+            `;
+            item.addEventListener('click', () => selectRoom(room.roomId));
+            roomListEl.appendChild(item);
+        });
+    }
+
+    async function selectRoom(roomId) {
+        activeRoomId = roomId;
+        renderRoomList();
+        emptyChatState.classList.add('hidden');
+        activeChatView.classList.remove('hidden');
+        agentTypingBar.textContent = '';
+
+        const res = await fetch(`/api/rooms/${roomId}/messages`);
+        if (res.ok) {
+            const history = await res.json();
+            agentMessagesArea.innerHTML = '';
+            history.forEach(renderMessage);
+        }
+
+        if (activeRoomSubscription) {
+            activeRoomSubscription.unsubscribe();
+        }
+        if (stompClient && stompClient.connected) {
+            activeRoomSubscription = stompClient.subscribe(`/topic/room.${roomId}`, (frame) => {
+                const msg = JSON.parse(frame.body);
+                handleIncoming(msg);
+            });
+
+            const room = rooms.find(r => r.roomId === roomId);
+            if (room && room.status !== 'CLOSED') {
+                stompClient.send(`/app/chat.agentJoin/${roomId}`, {}, JSON.stringify({ agentName }));
+            }
+        }
+        updateActiveRoomHeader();
+    }
+
+    function updateActiveRoomHeader() {
+        if (!activeRoomId) return;
+        const room = rooms.find(r => r.roomId === activeRoomId);
+        if (!room) return;
+
+        activeRoomTitle.textContent = `${room.customerName} (${room.roomId})`;
+        activeRoomMeta.textContent = `Chủ đề: ${room.category}` + (room.assignedAgent ? ` • Phụ trách: ${room.assignedAgent}` : '');
+
+        const statusInfo = getStatusInfo(room.status);
+        activeRoomStatus.className = `status-pill ${statusInfo.cls}`;
+        activeRoomStatus.innerHTML = `<span class="status-dot"></span>${statusInfo.label}`;
+
+        const closed = room.status === 'CLOSED';
+        agentMessageInput.disabled = closed;
+        agentSendBtn.disabled = closed;
+        closeRoomBtn.disabled = closed;
+    }
+
+    function handleIncoming(msg) {
+        if (msg.type === 'TYPING') {
+            if (msg.senderRole === 'CUSTOMER') {
+                agentTypingBar.textContent = `${msg.sender} đang nhập...`;
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => { agentTypingBar.textContent = ''; }, 1800);
+            }
+            return;
+        }
+        agentTypingBar.textContent = '';
+        renderMessage(msg);
+    }
+
+    function renderMessage(msg) {
+        const row = document.createElement('div');
+        if (msg.senderRole === 'SYSTEM') {
+            row.className = 'msg-row system';
+            row.innerHTML = `<div class="msg-bubble">${escapeHtml(msg.content)}</div>`;
+        } else {
+            const isOwn = msg.senderRole === 'AGENT';
+            row.className = `msg-row ${isOwn ? 'own' : 'other'}`;
+            row.innerHTML = `
+                <div class="msg-meta">${escapeHtml(msg.sender)} • ${msg.timestamp || ''}</div>
+                <div class="msg-bubble">${escapeHtml(msg.content)}</div>
+            `;
+        }
+        agentMessagesArea.appendChild(row);
+        agentMessagesArea.scrollTop = agentMessagesArea.scrollHeight;
+    }
+
+    agentMessageForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!activeRoomId || !stompClient) return;
+        const content = agentMessageInput.value.trim();
+        if (!content) return;
+
+        stompClient.send(`/app/chat.sendMessage/${activeRoomId}`, {}, JSON.stringify({
+            sender: agentName,
+            senderRole: 'AGENT',
+            content: content
+        }));
+        agentMessageInput.value = '';
+        agentMessageInput.focus();
+    });
+
+    agentMessageInput.addEventListener('input', () => {
+        if (!activeRoomId || !stompClient) return;
+        stompClient.send(`/app/chat.typing/${activeRoomId}`, {}, JSON.stringify({
+            sender: agentName,
+            senderRole: 'AGENT'
+        }));
+    });
+
+    document.querySelectorAll('#quickReplies .chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (agentMessageInput.disabled) return;
+            agentMessageInput.value = btn.getAttribute('data-text');
+            agentMessageInput.focus();
+        });
+    });
+
+    closeRoomBtn.addEventListener('click', () => {
+        if (!activeRoomId || !stompClient) return;
+        stompClient.send(`/app/chat.closeRoom/${activeRoomId}`, {}, JSON.stringify({
+            closedBy: `Nhân viên ${agentName}`
+        }));
+    });
+
+    function getStatusInfo(status) {
+        if (status === 'WAITING') return { cls: 'waiting', label: 'Chờ hỗ trợ' };
+        if (status === 'ACTIVE') return { cls: 'connected', label: 'Đang hỗ trợ' };
+        return { cls: 'closed', label: 'Đã đóng' };
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+    }
+</script>
+</body>
+</html>
